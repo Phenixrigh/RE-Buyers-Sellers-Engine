@@ -25,6 +25,15 @@ def verify_snapshot(root: Path, snapshot: str) -> ReleaseManifest:
             raise ValueError("Invalid snapshot identity")
         directory = root / "snapshots" / snapshot
         manifest = ReleaseManifest.model_validate_json((directory / "manifest.json").read_text())
+        identity = f"{manifest.sha256}:{manifest.release_id}:{manifest.synthetic}:{manifest.schema_version}"
+        if hashlib.sha256(identity.encode()).hexdigest() != snapshot:
+            raise ValueError("Manifest identity mismatch")
+        if not re.fullmatch("[a-f0-9]{64}", manifest.sha256):
+            raise ValueError("Invalid raw checksum")
+        if manifest.artifact_path != f"raw/{manifest.sha256}.json":
+            raise ValueError("Invalid raw artifact path")
+        if digest_file(root / manifest.artifact_path) != manifest.sha256:
+            raise ValueError("Raw checksum mismatch")
         if (
             not manifest.parquet_sha256
             or digest_file(directory / "observations.parquet") != manifest.parquet_sha256

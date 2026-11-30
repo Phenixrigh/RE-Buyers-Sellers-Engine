@@ -9,13 +9,10 @@ from pathlib import Path
 import httpx
 
 from backend.app.schemas.data import GeographyKey, Observation, ReleaseManifest
+from backend.app.schemas.metrics import METRICS as CATALOG
 from pipelines.common.snapshot import publish
 
-METRICS = {
-    "B01003_001": ("population", "persons"),
-    "B11001_001": ("households", "households"),
-    "B25001_001": ("housing_units", "housing_units"),
-}
+METRICS = {m.source_variable: (m.code, m.unit) for m in CATALOG.values()}
 
 
 def source_url(year: int, state: str) -> str:

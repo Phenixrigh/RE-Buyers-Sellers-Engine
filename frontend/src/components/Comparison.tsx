@@ -1,0 +1,7 @@
+import type { Market, Profile } from '../services/api';
+import { formatNumber } from './MetricCard';
+export function Comparison({ markets, compared, selection, onSelectionChange }: {
+  markets: Market[]; compared: Profile[]; selection: string[]; onSelectionChange: (ids: string[]) => void
+}) { return (
+        <section id="comparison" className="panel"><div className="section-title"><div><p className="eyebrow">SIDE BY SIDE</p><h2>Compare markets</h2></div><span>Up to 3 markets · same snapshot</span></div><fieldset><legend>Markets to compare</legend>{markets.map(m => <label className="check" key={m.id}><input type="checkbox" checked={selection.includes(m.id)} disabled={!selection.includes(m.id) && selection.length >= 3} onChange={() => onSelectionChange(selection.includes(m.id) ? selection.filter(id => id !== m.id) : [...selection, m.id])}/>{m.name}</label>)}</fieldset><div className="table-scroll"><table><caption className="sr-only">County survey estimate comparison</caption><thead><tr><th scope="col">Market</th><th scope="col">Population</th><th scope="col">Households</th><th scope="col">Housing units</th></tr></thead><tbody>{compared.map(p => <tr key={p.market_id}><th scope="row">{p.name}</th>{['population', 'households', 'housing_units'].map(code => { const o = p.observations.find(o => o.metric_code === code); return <td key={code}>{o?.value == null ? 'Unavailable' : formatNumber(o.value)}</td>; })}</tr>)}</tbody></table></div></section>
+); }

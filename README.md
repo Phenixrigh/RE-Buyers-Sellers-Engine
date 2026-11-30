@@ -50,7 +50,26 @@ On this cloud machine, use the existing Chromium instead of a browser download:
 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium npm --prefix frontend run test:e2e
 ```
 
-The browser test starts isolated API/UI processes and uses synthetic data under `/tmp/re-engine-e2e`; stop other servers on ports 8000/5173 first. Unit/integration tests use temporary directories and require no live data access. CI runs tests, type checking, production build and the browser journey; remote CI execution is distinct from local validation.
+The browser test starts isolated API/UI processes and uses synthetic data in a fresh `/tmp/re-engine-e2e-*` directory; stop other servers on ports 8000/5173 first. Unit/integration tests use temporary directories and require no live data access. CI runs tests, type checking, production build and the browser journey; remote CI execution is distinct from local validation.
+
+## Offline foundation tools
+
+The API now publishes a metric catalog at `/api/v1/metrics` and typed responses/errors. Geography pagination can be pinned with `snapshot_id`; search uses `q`. Committed OpenAPI and generated frontend types are checked for drift during validation.
+
+Verification jobs check retained snapshot identity and file hashes, not source accuracy. Job control is local CLI only; the browser's Job activity panel and `GET /api/v1/jobs` are read-only.
+
+```bash
+.venv/bin/python -m scripts.jobs enqueue-verify
+.venv/bin/python -m scripts.jobs work
+.venv/bin/python -m scripts.jobs list
+# Optional continuous worker:
+.venv/bin/python -m scripts.jobs work --watch
+# Cancel or explicitly retry an existing attempt:
+.venv/bin/python -m scripts.jobs cancel JOB_ID
+.venv/bin/python -m scripts.jobs retry JOB_ID
+```
+
+See the [offline foundation report](docs/reports/2026-11-30-offline-foundations.md) for lifecycle details, validation evidence and limitations. The worker is started separately from the development API/UI.
 
 ## Project records
 

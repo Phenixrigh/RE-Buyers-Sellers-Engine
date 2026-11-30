@@ -14,3 +14,6 @@ data/
 models/artifacts/
 reports/
 .coverage
+# Authored development reports are source documentation, not generated exports.
+!docs/reports/
+!docs/reports/**

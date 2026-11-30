@@ -3,11 +3,13 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from backend.app.schemas.metrics import METRICS, MetricCode, Unit
 
 
 class GeographyKey(BaseModel):
-    id: str = Field(pattern=r"^\d{5}$")
+    id: str = Field(pattern=r"^[0-9]{5}$")
     type: Literal["county"] = "county"
     vintage: str
 
@@ -16,9 +18,9 @@ class Observation(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     geography: GeographyKey
     name: str
-    metric_code: str
-    value: float | None
-    unit: Literal["persons", "households", "housing_units"]
+    metric_code: MetricCode
+    value: float | None = Field(ge=0)
+    unit: Unit
     margin_of_error: float | None = Field(default=None, ge=0)
     period_start: date
     period_end: date
@@ -30,6 +32,16 @@ class Observation(BaseModel):
     quality_flags: list[str]
     missing_reason: str | None = None
     synthetic: bool
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if self.unit != METRICS[self.metric_code].unit:
+            raise ValueError("Metric and unit disagree")
+        if self.period_start > self.period_end:
+            raise ValueError("Period starts after its end")
+        if (self.value is None) != (self.missing_reason is not None):
+            raise ValueError("Missing values require a reason; present values must not have one")
+        return self
 
 
 class ReleaseManifest(BaseModel):

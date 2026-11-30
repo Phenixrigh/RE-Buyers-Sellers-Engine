@@ -1,0 +1,4 @@
+import type { Profile } from '../services/api';
+export function Provenance({ profile }: { profile: Profile | null }) { return (
+      <section id="sources" className="panel methods"><div><p className="eyebrow">KNOW WHAT YOU ARE READING</p><h2>Sources & limitations</h2><p>ACS estimates describe populations and households. They do not identify buyers, sellers, individual intent, or housing transactions.</p></div><dl><dt>Coverage</dt><dd>{profile?.coverage || 'County-level ACS five-year format; live source verification pending.'}</dd><dt>Release</dt><dd>{profile?.observations[0]?.release_id || 'No active release'}</dd><dt>Publication date</dt><dd>Unverified — excluded from historical as-of analysis.</dd><dt>Quality</dt><dd>Unavailable values are never replaced with zero. Multi-year windows can overlap; margins of error require care when comparing estimates.</dd><dt>Snapshot</dt><dd className="hash">{profile?.snapshot_id || 'None loaded'}</dd></dl></section>
+); }

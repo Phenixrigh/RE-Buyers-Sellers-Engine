@@ -1,11 +1,26 @@
 """Read one pinned immutable snapshot per request, using parameterized DuckDB queries."""
 
 import json
+import re
 from pathlib import Path
 
 import duckdb
 
 from backend.app.services.integrity import StorageError, verify_snapshot
+
+
+def read_current_snapshot_id(root: Path) -> str | None:
+    """Read only pointer identity so damaged snapshots can still be queued for verification."""
+    try:
+        pointer = root / "current.json"
+        if not pointer.exists():
+            return None
+        snapshot = json.loads(pointer.read_text())["snapshot_id"]
+        if not isinstance(snapshot, str) or not re.fullmatch("[a-f0-9]{64}", snapshot):
+            raise ValueError("Invalid snapshot identity")
+        return snapshot
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StorageError("Current snapshot pointer is unavailable or corrupt") from exc
 
 
 class Store:
@@ -15,15 +30,10 @@ class Store:
     def snapshot_id(self) -> str | None:
         if self._frozen or self._snapshot is not None:
             return self._snapshot
-        try:
-            pointer = self.root / "current.json"
-            if not pointer.exists():
-                return None
-            snapshot = json.loads(pointer.read_text())["snapshot_id"]
+        snapshot = read_current_snapshot_id(self.root)
+        if snapshot is not None:
             verify_snapshot(self.root, snapshot)
-            return snapshot
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise StorageError("Current snapshot is unavailable or corrupt") from exc
+        return snapshot
 
     def pinned(self, snapshot: str | None = None):
         selected = snapshot if snapshot is not None else self.snapshot_id()
