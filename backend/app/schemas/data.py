@@ -40,7 +40,8 @@ class ReleaseManifest(BaseModel):
     retrieved_at: datetime
     published_at: date | None = None
     availability_status: str = "publication_date_unverified"
-    schema_version: str = "acs5-county-v1"
+    schema_version: str = "acs5-county-v2"
     artifact_path: str
-    terms_url: str = "https://www.census.gov/about/policies/privacy.html"
+    terms_url: str | None = None
+    parquet_sha256: str | None = None
     synthetic: bool

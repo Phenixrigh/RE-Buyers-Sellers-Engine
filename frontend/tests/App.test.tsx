@@ -26,3 +26,22 @@ test('failed API is visible and can be retried', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText(/No market data loaded/)).toBeInTheDocument();
 });
+
+test('pins profiles, comparisons and export to the listed snapshot after refresh', async () => {
+  const old = 'a'.repeat(64), newer = 'b'.repeat(64);
+  const market = { id: 'county:06037', name: 'Example Coast', year: 2023, synthetic: true };
+  const request = async (path: string) => {
+    if (path.startsWith('/api/v1/geographies')) return { items: [market], snapshot_id: old };
+    const pinned = new URL(path, 'http://local').searchParams.get('snapshot_id') === old;
+    const profile = { market_id: market.id, name: market.name, snapshot_id: pinned ? old : newer,
+      synthetic: true, coverage: 'synthetic', observations: [{ metric_code: 'population',
+        value: pinned ? 1000 : 9999, unit: 'persons', margin_of_error: 50,
+        period_start: '2019-01-01', period_end: '2023-12-31', quality_flags: [],
+        source_id: 'census_acs5', release_id: 'acs5-2023', published_at: null }] };
+    return path.includes('/compare?') ? { markets: [profile] } : profile;
+  };
+  render(<App request={request}/>);
+  expect(await screen.findByText('1,000', { selector: '.metric strong' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /Export CSV/ })).toHaveAttribute('href', expect.stringContaining(`snapshot_id=${old}`));
+  expect(await screen.findByText('1,000', { selector: 'td' })).toBeInTheDocument();
+});

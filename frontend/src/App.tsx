@@ -20,6 +20,7 @@ export function MetricCard({ label, value, unit, moe }: { label: string; value: 
 export default function App({ request = requestApi }: { request?: Request }) {
   const [markets, setMarkets] = useState<Market[]>([]);
   const [selected, setSelected] = useState('');
+  const [snapshot, setSnapshot] = useState('');
   const [profile, setProfile] = useState<Profile | null>(null);
   const [compared, setCompared] = useState<Profile[]>([]);
   const [selection, setSelection] = useState<string[]>([]);
@@ -33,7 +34,7 @@ export default function App({ request = requestApi }: { request?: Request }) {
     request('/api/v1/geographies?limit=500').then(data => {
       if (!active) return;
       const items = data.items || [];
-      setMarkets(items); setSelected(items[0]?.id || '');
+      setSnapshot(data.snapshot_id || ''); setMarkets(items); setSelected(items[0]?.id || '');
       setSelection(items.slice(0, 3).map(m => m.id));
     }).catch(err => { if (active) setError(String(err.message)); })
       .finally(() => { if (active) setLoading(false); });
@@ -43,23 +44,23 @@ export default function App({ request = requestApi }: { request?: Request }) {
   useEffect(() => {
     let active = true;
     setProfile(null);
-    if (selected) request(`/api/v1/markets/${encodeURIComponent(selected)}/profile`).then(data => {
+    if (selected && snapshot) request(`/api/v1/markets/${encodeURIComponent(selected)}/profile?snapshot_id=${snapshot}`).then(data => {
       if (active) setProfile(data as Profile);
     }).catch(err => { if (active) setError(String(err.message)); });
     return () => { active = false; };
-  }, [selected, request, retry]);
+  }, [selected, snapshot, request, retry]);
 
   useEffect(() => {
     let active = true;
     setCompared([]);
-    if (selection.length) {
-      const params = new URLSearchParams(); selection.forEach(id => params.append('ids', id));
+    if (selection.length && snapshot) {
+      const params = new URLSearchParams({ snapshot_id: snapshot }); selection.forEach(id => params.append('ids', id));
       request(`/api/v1/markets/compare?${params}`).then(data => {
         if (active) setCompared(data.markets || []);
       }).catch(err => { if (active) setError(String(err.message)); });
     }
     return () => { active = false; };
-  }, [selection, request]);
+  }, [selection, snapshot, request]);
 
   return <div className="shell">
     <aside><a className="brand" href="#overview"><span className="brand-mark">F</span> Fieldnote</a><p className="aside-caption">DEMOGRAPHIC INTELLIGENCE</p>
@@ -72,7 +73,7 @@ export default function App({ request = requestApi }: { request?: Request }) {
       {error && <div className="notice error" role="alert">{error} <button onClick={() => setRetry(r => r + 1)}>Retry</button></div>}
       {loading ? <p role="status">Loading markets…</p> : !markets.length && !error ? <section className="panel empty"><h2>No market data loaded</h2><p>Run the ingestion command in the project README to load public data, or explicitly select the synthetic demo.</p><code>.venv/bin/python -m scripts.ingest --demo</code><p><button onClick={() => setRetry(r => r + 1)}>Reload data</button></p></section> : null}
       {markets.length > 0 && <>
-        <section className="toolbar"><div><label htmlFor="market">Research market</label><select id="market" value={selected} onChange={e => { setError(''); setSelected(e.target.value); }}>{markets.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div><div className="period"><span>DATA SERIES</span><b>ACS five-year estimates</b></div>{profile && <a className="button" href={`/api/v1/markets/${encodeURIComponent(selected)}/export.csv`}>Export CSV ↗</a>}</section>
+        <section className="toolbar"><div><label htmlFor="market">Research market</label><select id="market" value={selected} onChange={e => { setError(''); setSelected(e.target.value); }}>{markets.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div><div className="period"><span>DATA SERIES</span><b>ACS five-year estimates</b></div>{profile && <a className="button" href={`/api/v1/markets/${encodeURIComponent(selected)}/export.csv?snapshot_id=${profile.snapshot_id}`}>Export CSV ↗</a>}</section>
         {profile ? <><div className="section-title"><h2>Market snapshot</h2><span>{profile.observations[0]?.period_start.slice(0, 4)}–{profile.observations[0]?.period_end.slice(0, 4)} survey window</span></div><section className="metrics">{profile.observations.map(o => <MetricCard key={o.metric_code} label={labels[o.metric_code] || o.metric_code} value={o.value} unit={o.unit} moe={o.margin_of_error}/>)}</section></> : <p role="status">Loading profile…</p>}
         <section id="comparison" className="panel"><div className="section-title"><div><p className="eyebrow">SIDE BY SIDE</p><h2>Compare markets</h2></div><span>Up to 3 markets · same snapshot</span></div><fieldset><legend>Markets to compare</legend>{markets.map(m => <label className="check" key={m.id}><input type="checkbox" checked={selection.includes(m.id)} disabled={!selection.includes(m.id) && selection.length >= 3} onChange={() => setSelection(ids => ids.includes(m.id) ? ids.filter(id => id !== m.id) : [...ids, m.id])}/>{m.name}</label>)}</fieldset><div className="table-scroll"><table><caption className="sr-only">County survey estimate comparison</caption><thead><tr><th scope="col">Market</th><th scope="col">Population</th><th scope="col">Households</th><th scope="col">Housing units</th></tr></thead><tbody>{compared.map(p => <tr key={p.market_id}><th scope="row">{p.name}</th>{['population', 'households', 'housing_units'].map(code => { const o = p.observations.find(o => o.metric_code === code); return <td key={code}>{o?.value == null ? 'Unavailable' : number(o.value)}</td>; })}</tr>)}</tbody></table></div></section>
       </>}

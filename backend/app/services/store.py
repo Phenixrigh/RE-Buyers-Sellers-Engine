@@ -1,36 +1,39 @@
 """Read one pinned immutable snapshot per request, using parameterized DuckDB queries."""
 
 import json
-import re
 from pathlib import Path
 
 import duckdb
 
+from backend.app.services.integrity import StorageError, verify_snapshot
+
 
 class Store:
-    def __init__(self, root: Path, snapshot: str | None = None):
-        self.root = root
-        self._snapshot = snapshot
+    def __init__(self, root: Path, snapshot: str | None = None, *, frozen: bool = False):
+        self.root, self._snapshot, self._frozen = root, snapshot, frozen
 
     def snapshot_id(self) -> str | None:
-        if self._snapshot is not None:
+        if self._frozen or self._snapshot is not None:
             return self._snapshot
-        pointer = self.root / "current.json"
-        if not pointer.exists():
-            return None
-        snapshot = json.loads(pointer.read_text())["snapshot_id"]
-        if not re.fullmatch(r"[a-f0-9]{64}", snapshot):
-            raise ValueError("Invalid snapshot pointer")
-        return snapshot
+        try:
+            pointer = self.root / "current.json"
+            if not pointer.exists():
+                return None
+            snapshot = json.loads(pointer.read_text())["snapshot_id"]
+            verify_snapshot(self.root, snapshot)
+            return snapshot
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise StorageError("Current snapshot is unavailable or corrupt") from exc
 
-    def pinned(self):
-        return Store(self.root, self.snapshot_id())
+    def pinned(self, snapshot: str | None = None):
+        selected = snapshot if snapshot is not None else self.snapshot_id()
+        if selected is not None:
+            verify_snapshot(self.root, selected)
+        return Store(self.root, selected, frozen=True)
 
     def manifest(self) -> dict | None:
         snapshot = self.snapshot_id()
-        if snapshot is None:
-            return None
-        return json.loads((self.root / "snapshots" / snapshot / "manifest.json").read_text())
+        return verify_snapshot(self.root, snapshot).model_dump(mode="json") if snapshot else None
 
     def observations(
         self, market: str | None = None, year: int | None = None, available_as_of: str | None = None
@@ -38,6 +41,7 @@ class Store:
         snapshot = self.snapshot_id()
         if snapshot is None:
             return []
+        verify_snapshot(self.root, snapshot)
         path = self.root / "snapshots" / snapshot / "observations.parquet"
         clauses, args = [], [str(path)]
         if market is not None:
@@ -53,7 +57,10 @@ class Store:
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY geography.id, period_end, metric_code"
-        with duckdb.connect(config={"threads": 2}) as db:
-            cursor = db.execute(query, args)
-            names = [d[0] for d in cursor.description]
-            return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+        try:
+            with duckdb.connect(config={"threads": 2}) as db:
+                cursor = db.execute(query, args)
+                names = [d[0] for d in cursor.description]
+                return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+        except duckdb.Error as exc:
+            raise StorageError("Snapshot query failed") from exc

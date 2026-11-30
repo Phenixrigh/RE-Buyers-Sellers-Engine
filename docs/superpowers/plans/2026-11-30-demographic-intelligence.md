@@ -10,7 +10,7 @@
 
 **Spec:** [Original PRD](../../prd/Real_Estate_Demographic_Intelligence_PRD.md), with [review and proposed clarifications](../../reviews/2026-11-30-baseline-review.md).
 
-**Status:** Proposed work plan, 2026-11-30. The user designated the PRD as the baseline; implementation choices and scope resolutions below are recommendations, not recorded approvals. No product code or source-access validation exists yet. Commands and file paths below describe future implementation, not checks already run.
+**Status:** Proposed work plan, 2026-11-30. The user designated the PRD as the baseline; implementation choices and scope resolutions below are recommendations, not recorded approvals. Implementation began on 2026-11-30 following the user’s instruction to start building. See [WORK_LOG.md](../../../WORK_LOG.md) for actual progress, deviations and test evidence; the checklist below remains the full target, not a completion claim. Live-source access validation is still blocked. Commands below describe planned acceptance unless the work log records execution.
 
 ## Global constraints
 

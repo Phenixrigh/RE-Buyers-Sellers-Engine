@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
+from backend.app.services.integrity import StorageError
 from backend.app.services.store import Store
 
 
@@ -17,8 +18,17 @@ def create_app(root: Path | None = None) -> FastAPI:
     store = Store(root or Path(os.environ.get("RE_DATA_DIR", "data")))
     app = FastAPI(title="Demographic Intelligence", version="0.1.0")
 
-    def profile(reader, market, year):
-        rows = reader.observations(market, year)
+    @app.exception_handler(StorageError)
+    async def storage_error(request, exc):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Data snapshot unavailable; inspect ingestion logs."},
+        )
+
+    def profile(reader, market, year, available_as_of=None):
+        rows = reader.observations(
+            market, year, available_as_of.isoformat() if available_as_of else None
+        )
         if not rows:
             raise HTTPException(404, "No observations for this market and period")
         return {
@@ -32,8 +42,8 @@ def create_app(root: Path | None = None) -> FastAPI:
 
     @app.get("/api/v1/health")
     def health():
-        reader = store.pinned()
         try:
+            reader = store.pinned()
             manifest = reader.manifest()
             ready = bool(reader.observations())
         except (OSError, ValueError):
@@ -61,7 +71,7 @@ def create_app(root: Path | None = None) -> FastAPI:
             markets[key] = {
                 "id": key,
                 "name": row["name"],
-                **{"geography": geo},
+                "geography": geo,
                 "year": int(row["period_end"][:4]),
                 "synthetic": row["synthetic"],
             }
@@ -75,24 +85,34 @@ def create_app(root: Path | None = None) -> FastAPI:
     def compare(
         ids: Annotated[list[str], Query(min_length=1, max_length=3)],
         year: Annotated[int | None, Query(ge=2009, le=date.today().year)] = None,
+        snapshot_id: Annotated[str | None, Query(pattern=r"^[a-f0-9]{64}$")] = None,
+        available_as_of: date | None = None,
     ):
-        reader = store.pinned()
+        reader = store.pinned(snapshot_id)
         return {
             "snapshot_id": reader.snapshot_id(),
-            "markets": [profile(reader, market, year) for market in dict.fromkeys(ids)],
+            "markets": [
+                profile(reader, market, year, available_as_of) for market in dict.fromkeys(ids)
+            ],
         }
 
     @app.get("/api/v1/markets/{market}/profile")
     def market_profile(
-        market: str, year: Annotated[int | None, Query(ge=2009, le=date.today().year)] = None
+        market: str,
+        year: Annotated[int | None, Query(ge=2009, le=date.today().year)] = None,
+        snapshot_id: Annotated[str | None, Query(pattern=r"^[a-f0-9]{64}$")] = None,
+        available_as_of: date | None = None,
     ):
-        return profile(store.pinned(), market, year)
+        return profile(store.pinned(snapshot_id), market, year, available_as_of)
 
     @app.get("/api/v1/markets/{market}/export.csv")
     def export(
-        market: str, year: Annotated[int | None, Query(ge=2009, le=date.today().year)] = None
+        market: str,
+        year: Annotated[int | None, Query(ge=2009, le=date.today().year)] = None,
+        snapshot_id: Annotated[str | None, Query(pattern=r"^[a-f0-9]{64}$")] = None,
+        available_as_of: date | None = None,
     ):
-        result = profile(store.pinned(), market, year)
+        result = profile(store.pinned(snapshot_id), market, year, available_as_of)
         output = io.StringIO()
         flattened = []
         for row in result["observations"]:

@@ -137,3 +137,112 @@ def test_csv_formula_names_escaped(tmp_path):
     ingest(tmp_path, json.dumps(rows).encode())
     csv = TestClient(create_app(tmp_path)).get("/api/v1/markets/county:06037/export.csv").text
     assert "'=1+1" in csv
+
+
+def test_cutoff_applies_to_api_profile_compare_and_export(tmp_path):
+    from backend.app.main import create_app
+
+    ingest(tmp_path)
+    client = TestClient(create_app(tmp_path))
+    for path in [
+        "/markets/county:06037/profile",
+        "/markets/county:06037/export.csv",
+        "/markets/compare?ids=county:06037",
+    ]:
+        separator = "&" if "?" in path else "?"
+        response = client.get("/api/v1" + path + separator + "available_as_of=2010-01-01")
+        assert response.status_code == 404
+    assert client.get("/api/v1/markets/county:06037/profile?available_as_of=bad").status_code == 422
+
+
+def test_pinned_snapshot_keeps_profile_comparison_export_consistent(tmp_path):
+    from backend.app.main import create_app
+    from pipelines.census.acs import ingest_bytes
+
+    first = ingest(tmp_path)
+    ingest_bytes(FIXTURE.read_bytes(), year=2022, root=tmp_path, synthetic=True)
+    client = TestClient(create_app(tmp_path))
+    profile = client.get(f"/api/v1/markets/county:06037/profile?snapshot_id={first}").json()
+    assert profile["snapshot_id"] == first
+    assert profile["observations"][0]["period_end"] == "2023-12-31"
+    comparison = client.get(f"/api/v1/markets/compare?ids=county:06037&snapshot_id={first}").json()
+    assert comparison["snapshot_id"] == first
+    exported = client.get(f"/api/v1/markets/county:06037/export.csv?snapshot_id={first}").text
+    assert "2023-12-31" in exported and first in exported
+    assert (
+        client.get("/api/v1/markets/county:06037/profile?snapshot_id=../../bad").status_code == 422
+    )
+
+
+def test_live_wrong_state_response_never_promotes(tmp_path):
+    from backend.app.services.store import Store
+    from pipelines.census.acs import fetch_counties
+
+    first = ingest(tmp_path)
+
+    def handler(request):
+        return httpx.Response(200, content=FIXTURE.read_bytes())
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(ValueError, match="state"):
+            fetch_counties(year=2023, state="36", root=tmp_path, client=client)
+    assert Store(tmp_path).snapshot_id() == first
+
+
+@pytest.mark.parametrize("corrupt", ["pointer", "parquet", "manifest"])
+def test_corrupt_storage_is_not_ready(tmp_path, corrupt):
+    from backend.app.main import create_app
+
+    first = ingest(tmp_path)
+    paths = {
+        "pointer": tmp_path / "current.json",
+        "parquet": tmp_path / "snapshots" / first / "observations.parquet",
+        "manifest": tmp_path / "snapshots" / first / "manifest.json",
+    }
+    paths[corrupt].write_text("corrupt")
+    client = TestClient(create_app(tmp_path), raise_server_exceptions=False)
+    assert client.get("/api/v1/health").status_code == 200
+    assert client.get("/api/v1/health").json()["data_ready"] is False
+    assert client.get("/api/v1/geographies").status_code == 503
+
+
+def test_reimport_corrupt_snapshot_keeps_last_good_pointer(tmp_path):
+    from backend.app.services.store import Store
+    from pipelines.census.acs import ingest_bytes
+
+    first = ingest(tmp_path)
+    (tmp_path / "snapshots" / first / "observations.parquet").write_text("corrupt")
+    second = ingest_bytes(FIXTURE.read_bytes(), year=2022, root=tmp_path, synthetic=True)
+    with pytest.raises(ValueError, match="integrity"):
+        ingest(tmp_path)
+    assert Store(tmp_path).snapshot_id() == second
+
+
+def test_unexpected_negative_rejected_and_null_distinguished(tmp_path):
+    from backend.app.services.store import Store
+
+    rows = json.loads(FIXTURE.read_bytes())
+    rows[1][1] = "-42"
+    with pytest.raises(ValueError):
+        ingest(tmp_path, json.dumps(rows).encode())
+    rows[1][1] = None
+    ingest(tmp_path, json.dumps(rows).encode())
+    population = next(
+        r for r in Store(tmp_path).observations("county:06037") if r["metric_code"] == "population"
+    )
+    assert population["missing_reason"] == "source_null"
+    special = next(
+        r
+        for r in Store(tmp_path).observations("county:06065")
+        if r["metric_code"] == "housing_units"
+    )
+    assert "source_code:-666666666" in special["quality_flags"]
+
+
+def test_unverified_boundary_vintage_is_not_claimed_as_release_year(tmp_path):
+    from backend.app.services.store import Store
+
+    ingest(tmp_path)
+    row = Store(tmp_path).observations()[0]
+    assert row["geography"]["vintage"] == "unverified"
+    assert "geography_vintage_unverified" in row["quality_flags"]

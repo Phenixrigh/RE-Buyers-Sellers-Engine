@@ -41,6 +41,15 @@ def number(value: str | None) -> float | None:
     if not isinstance(value, str) or not re.fullmatch(r"-?\d+", value):
         raise ValueError(f"Unexpected numeric value: {value!r}")
     result = int(value)
+    if result < 0 and result not in {
+        -222222222,
+        -333333333,
+        -555555555,
+        -666666666,
+        -888888888,
+        -999999999,
+    }:
+        raise ValueError("Unrecognized negative count or MOE")
     return float(result) if result >= 0 else None
 
 
@@ -67,16 +76,21 @@ def transform(raw: bytes, year: int, synthetic: bool, retrieved_at: datetime) ->
         seen.add(geo)
         for variable, (metric, unit) in METRICS.items():
             value, moe = number(row[variable + "E"]), number(row[variable + "M"])
-            flags = ["publication_date_unverified", "acs5_multiyear_estimate"]
+            flags = [
+                "publication_date_unverified",
+                "acs5_multiyear_estimate",
+                "geography_vintage_unverified",
+            ]
             if synthetic:
                 flags.append("synthetic_fixture")
             if value is None:
                 flags.append("source_special_value")
+                flags.append(f"source_code:{row[variable + 'E']}")
             if moe is None:
                 flags.append("moe_unavailable")
             observations.append(
                 Observation(
-                    geography=GeographyKey(id=geo, vintage=str(year)),
+                    geography=GeographyKey(id=geo, vintage="unverified"),
                     name=row["NAME"],
                     metric_code=metric,
                     value=value,
@@ -87,7 +101,13 @@ def transform(raw: bytes, year: int, synthetic: bool, retrieved_at: datetime) ->
                     release_id=f"acs5-{year}",
                     retrieved_at=retrieved_at,
                     quality_flags=flags,
-                    missing_reason="source_special_value" if value is None else None,
+                    missing_reason=(
+                        "source_null"
+                        if row[variable + "E"] in (None, "null")
+                        else "source_special_value"
+                    )
+                    if value is None
+                    else None,
                     synthetic=synthetic,
                 )
             )
@@ -95,7 +115,13 @@ def transform(raw: bytes, year: int, synthetic: bool, retrieved_at: datetime) ->
 
 
 def ingest_bytes(
-    raw: bytes, *, year: int, root: Path, synthetic: bool, url: str = "local:synthetic-fixture"
+    raw: bytes,
+    *,
+    year: int,
+    root: Path,
+    synthetic: bool,
+    url: str = "local:synthetic-fixture",
+    expected_state: str | None = None,
 ) -> str:
     retrieved = datetime.now(UTC)
     digest = hashlib.sha256(raw).hexdigest()
@@ -107,7 +133,16 @@ def ingest_bytes(
         artifact_path=f"raw/{digest}.json",
         synthetic=synthetic,
     )
-    return publish(root, raw, manifest, lambda: transform(raw, year, synthetic, retrieved))
+
+    def validated():
+        observations = transform(raw, year, synthetic, retrieved)
+        if expected_state and any(
+            not row.geography.id.startswith(expected_state) for row in observations
+        ):
+            raise ValueError("Response state does not match requested state")
+        return observations
+
+    return publish(root, raw, manifest, validated)
 
 
 def fetch_counties(*, year: int, state: str, root: Path, client: httpx.Client | None = None) -> str:
@@ -123,4 +158,6 @@ def fetch_counties(*, year: int, state: str, root: Path, client: httpx.Client | 
             body.extend(chunk)
             if len(body) > 20_000_000:
                 raise ValueError("Release exceeds 20 MB limit; use a smaller scope")
-    return ingest_bytes(bytes(body), year=year, root=root, synthetic=False, url=url)
+    return ingest_bytes(
+        bytes(body), year=year, root=root, synthetic=False, url=url, expected_state=state
+    )

@@ -13,6 +13,7 @@ from pathlib import Path
 import polars as pl
 
 from backend.app.schemas.data import Observation, ReleaseManifest
+from backend.app.services.integrity import digest_file, verify_snapshot
 
 
 def publish(
@@ -46,7 +47,7 @@ def publish(
                         os.fsync(stream.fileno())
                     temporary.replace(artifact)
                 observations = transform()
-                identity = f"{manifest.sha256}:{manifest.release_id}:{manifest.synthetic}:v1"
+                identity = f"{manifest.sha256}:{manifest.release_id}:{manifest.synthetic}:{manifest.schema_version}"
                 snapshot = hashlib.sha256(identity.encode()).hexdigest()
                 destination = root / "snapshots" / snapshot
                 if not destination.exists():
@@ -63,11 +64,13 @@ def publish(
                             },
                         )
                         frame.write_parquet(staging / "observations.parquet")
+                        manifest.parquet_sha256 = digest_file(staging / "observations.parquet")
                         (staging / "manifest.json").write_text(manifest.model_dump_json(indent=2))
                         staging.rename(destination)
                     finally:
                         if staging.exists():
                             shutil.rmtree(staging)
+                verify_snapshot(root, snapshot)
                 pointer = root / "current.tmp"
                 pointer.write_text(json.dumps({"snapshot_id": snapshot}))
                 pointer.replace(root / "current.json")
